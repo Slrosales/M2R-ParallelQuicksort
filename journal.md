@@ -5,8 +5,8 @@
 
 ## Members
 
-- Member 1: draken (WSL2 machine)
-- Member 2: Ubuntu (OrbStack on Apple M3)
+- Member 1: draken (WSL2 machine) - Laura GOMEZ
+- Member 2: Ubuntu (OrbStack on Apple M3) - Maria PINZON
 - Member 3: ____________
 
 ---
@@ -18,9 +18,7 @@
 - Created the project skeleton (`TODO.md`, `journal.md`, `machines.md`, `Experiment/analysis.Rmd`).
 
 **Individual results**
-- draken: set up the project skeleton, will run the benchmark on WSL2.
-- Member 2: ____________
-- Member 3: ____________
+- GOMEZ: set up the project skeleton, will run the benchmark on WSL2.
 
 ---
 
@@ -30,15 +28,13 @@
 - Merged the former `Quicksort_project/` content into the repository root.
 - Kept a single `src/`, `scripts/`, and `data/` tree; removed duplicated files.
 - Kept the improved benchmark driver (randomized runs, metadata, configurable
-  sizes/repetitions) and both CSV extractors (long and legacy wide formats).
+  sizes/repetitions) and both CSV extractors
 - Consolidated the docs: `TODO.md`, `journal.md`, `machines.md`,
   `Experiment/analysis.Rmd`, and `data/README.md` now live at the root.
 
 **Individual results**
-- draken: performed the merge and verified that the duplicated sources were
+- GOMEZ: performed the merge and verified that the duplicated sources were
   identical before deleting them.
-- Member 2: ____________
-- Member 3: ____________
 
 ---
 
@@ -54,18 +50,13 @@
 - All runs completed with no `Oops` lines.
 - Preliminary mean speedup (Sequential / Parallel) crosses 1 between 1M
   (0.84x) and 5M (1.02x), reaching 1.07x at 10M. The 20:58 run is slower than
-  the 21:02 run mainly around 1M (parallel ~5% slower), so Opera GX adds noise
-  but does not change the trend.
-
-**Individual results**
-- draken: ran the smoke tests and both full runs on WSL2; all datasets are in
-  `data/Draken_2026-11-03/`.
-- Member 2: ____________
-- Member 3: ____________
-
-Note: the 21:02 run is the clean baseline. Ten repetitions are enough for a
+  the 21:02 run mainly around 1M (parallel ~5% slower), so Opera GX adds noise but does not change the trend.
+- The 21:02 run is the clean baseline. Ten repetitions are enough for a
 first analysis; a second clean session would still be useful to check
 session-to-session stability.
+
+**Individual results**
+- GOMEZ: ran the smoke tests and both full runs on WSL2; all datasets are in `data/Draken_2026-11-03/`.
 
 ---
 
@@ -83,11 +74,10 @@ session-to-session stability.
 - The last complete run, at 10:51, was performed as a clean run with the
   applications consuming resources on the host machine closed.
 - All runs completed without `Oops` sorting failures. The raw `.txt` files
-  record the same Linux environment: OrbStack kernel on `aarch64`, Apple M3,
-  and 8 reported CPUs.
+  record the same Linux environment: OrbStack kernel on `aarch64`, Apple M3, and 8 reported CPUs.
 
 **Individual results**
-- Ubuntu: completed the smoke test and the full benchmark on a separate
+- PINZON: completed the smoke test and the full benchmark on a separate
   Linux virtualized environment running on an Apple M3. 
 
 **Analysis**
@@ -114,6 +104,40 @@ session-to-session stability.
   usefulness of this parallel implementation depends on the machine and
   workload size. The same benchmark configuration does not guarantee a
   speedup on every platform.
+
+---
+
+## 2026-11-19 — Finer size sweep on both machines
+
+**What was done**
+- Re-ran the full benchmark on both machines with the same configuration
+  (`-O0`, `THREAD_LEVEL=10`) and a denser size grid: 100, 1K, 10K, 100K,
+  500K, 1M, 2M, 3M, 4M, 5M, 7M, 10M, and 20M, with 10 repetitions.
+- Draken run: `data/Draken_2026-11-19/measurements_15:27.*`.
+- Ubuntu/OrbStack run: `data/ubuntu_2026-11-19/measurements_15:40.*`.
+- Both runs completed without `Oops` sorting failures: 130 size records and
+  390 CSV data rows per run.
+- The new datasets were committed (`e8ec6e3` for Draken and `21fa0c0` for
+  Ubuntu).
+- Updated the analysis locally to use these clean runs; the report was
+  re-rendered locally but has not been pushed yet.
+
+**Individual results**
+- GOMEZ: ran the WSL2 benchmark and updated the analysis notebook.
+- PINZON: ran the OrbStack/Apple M3 benchmark and cross-checked the results.
+- GOMEZ and PINZON: compared both datasets together, agreed on the crossover
+  interpretation, and revised the report together.
+
+**Analysis**
+- The finer grid brackets the WSL2 crossover: mean speedup is 0.979 at
+  4,000,000 and 1.038 at 5,000,000 ; it reaches about 1.11 at 20,000,000.
+- The Apple M3 environment still does not show a sustained crossover: the
+  speedup is 0.987 at 500,000 and about 0.97 at
+  20,000,000; the values remain below or close to parity.
+- The new clean runs confirm the previous trend: WSL2 is around 1.02-1.04 at 5,000,000 in both clean sessions, while the M3 machine stays around 0.92-0.94 at that size.
+- The previous “insufficient points around the crossover” limitation is now
+  addressed by the 2M-5M points. The only remaining resolution limit is that
+  the exact crossover is bracketed by 4M and 5M.
 
 ---
 

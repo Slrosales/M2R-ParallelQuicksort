@@ -10,7 +10,6 @@ journal.tex
 .RData
 .Rproj.user/
 Experiment/analysis.html
-Experiment/analysis.Rmd
 
 # Object files
 *.o
@@ -42,3 +41,7 @@ Experiment/analysis.Rmd
 *.x86_64
 *.hex
 src/parallelQuicksort
+
+# docs
+requirements.md
+Experiment/*.Rmd
