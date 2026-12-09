@@ -1,0 +1,501 @@
+---
+title: "Parallel Quicksort: Experiment and Analysis"
+author: "GOMEZ Laura; PINZON Maria; GHANEM Lara"
+date: "`r format(Sys.Date(), '%Y-%m-%d')`"
+output:
+  pdf_document:
+    toc: true
+    number_sections: true
+    fig_caption: true
+    latex_engine: pdflatex
+    keep_tex: false
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  message = FALSE,
+  warning = FALSE,
+  fig.align = "center",
+  out.width = "100%",
+  dpi = 300
+)
+
+library(ggplot2)
+library(dplyr)
+library(scales)
+
+theme_set(
+  theme_bw(base_size = 11) +
+    theme(
+      legend.position = "bottom",
+      panel.grid.minor = element_line(colour = "grey92", linewidth = 0.25),
+      plot.caption = element_text(hjust = 0, size = 8),
+      strip.background = element_rect(fill = "grey95", colour = NA),
+      strip.text = element_text(face = "bold")
+    )
+)
+
+pal_alg <- c(
+  "Sequential" = "#0072B2",
+  "Parallel"   = "#D55E00",
+  "Built-in"   = "#CC79A7"
+)
+
+pal_machine <- c(
+  "WSL2 / i5-12450H"   = "#0072B2",
+  "OrbStack / Apple M3" = "#D55E00",
+  "Reference 2014"     = "#CC79A7"
+)
+
+machine_levels <- c(
+  "WSL2 / i5-12450H",
+  "OrbStack / Apple M3",
+  "Reference 2014"
+)
+
+x_breaks <- c(1e2, 1e3, 1e4, 1e5, 1e6, 1e7)
+x_breaks_scaling <- c(x_breaks, 5e7)
+```
+
+# Context and objective
+
+This report evaluates a Pthreads quicksort implementation against its
+sequential version and the libc `qsort`, using the reference project as a
+starting point. The objective is not only to compare running times but also to
+document an experimental protocol that is reproducible and that presents the
+results with statistically meaningful graphics.
+
+The analysis uses the clean full runs only:
+
+- `data/Draken_2026-11-19/measurements_15:27.csv` (WSL2, Intel i5-12450H);
+- `data/ubuntu_2026-11-19/measurements_15:40.csv` (OrbStack, Apple M3);
+- `data/sama_2014-10-13/measurements_03:47.csv` (2014 reference dataset).
+
+The other full runs and the smoke tests are used only in the repeatability
+check. They are not pooled with the clean runs because their execution
+conditions differ.
+
+# Experimental setup
+
+## Machines
+
+| Machine | Environment | CPU | Reported CPUs | Compiler flags |
+|---|---|---|---|---|
+| WSL2 / i5-12450H | Windows host, WSL2 kernel 6.18 | 12th Gen Intel Core i5-12450H | 12 | `-O0`, Pthreads, `THREAD_LEVEL=10` |
+| OrbStack / Apple M3 | Ubuntu VM, OrbStack kernel 7.2, aarch64 | Apple M3 | 8 | `-O0`, Pthreads, `THREAD_LEVEL=10` |
+| Reference 2014 | Debian, Linux 3.14 | Intel Core i7 | not reported | not reported |
+
+The WSL2 and OrbStack environments are virtualized; the CPU is shared with the
+host system. Both machines used the same source code and the same fixed thread
+level. The measured times therefore describe these environments, not the bare
+CPUs.
+
+## Protocol and data selection
+
+Each run generates the same size of random array, restores the input before each
+algorithm, and records the sequential quicksort, the parallel quicksort, and
+libc `qsort`. A full run contains thirteen sizes (100 to 20,000,000) and ten
+repetitions per size. No run reported a sorting failure (`Oops`).
+
+The benchmark driver randomizes the order of size/repetition runs. The
+algorithm order inside each process is fixed: sequential, parallel, then libc
+`qsort`.
+
+The clean runs are the primary dataset. The repeatability section compares them
+with the other full runs. The reference dataset has five repetitions per size
+and stops at 1,000,000 elements.
+
+# Analysis method
+
+## Summary statistics
+
+Each size is measured ten times. For each machine, size, and algorithm we
+report the mean time and a 95% confidence interval. The interval is a
+percentile bootstrap: resample the ten runs 10,000 times and keep the middle
+95% of the resampled means. Speedup uses the same resampling. The seed is
+fixed. The 95% level is the conventional level and the one required by the
+checklist; with ten runs the intervals are approximate.
+
+## Speedup
+
+Speedup is the mean sequential time divided by the mean parallel time. A value
+above 1 means the parallel version is faster; below 1 it is slower.
+
+## Axes and model
+
+Time and size use logarithmic axes because they span several orders of
+magnitude; zero cannot be shown on a log scale. Lines connect the measured
+means.
+
+For sequential time we fit `Time = a * n * log(n)` with ordinary unweighted
+least squares. Here `a` is the fitted scaling constant, not a performance score,
+and R2 describes how closely the curve follows the points. Values above
+20,000,000 are extrapolation.
+
+```{r data-loading}
+read_run <- function(path, machine) {
+  stopifnot(file.exists(path))
+  read.csv(path, header = TRUE, check.names = FALSE, stringsAsFactors = FALSE) |>
+    mutate(
+      Machine = machine,
+      Type = factor(trimws(Type), levels = c("Sequential", "Parallel", "Built-in"))
+    )
+}
+
+clean <- bind_rows(
+  read_run("../data/Draken_2026-11-19/measurements_15:27.csv", "WSL2 / i5-12450H"),
+  read_run("../data/ubuntu_2026-11-19/measurements_15:40.csv", "OrbStack / Apple M3")
+) |>
+  mutate(Machine = factor(Machine, levels = machine_levels))
+
+reference <- read_run(
+  "../data/sama_2014-10-13/measurements_03:47.csv",
+  "Reference 2014"
+) |>
+  mutate(Machine = factor(Machine, levels = machine_levels))
+
+stopifnot(all(table(droplevels(clean$Machine), clean$Size, clean$Type) == 10))
+```
+
+```{r summary-stats}
+set.seed(20261103)
+
+boot_mean <- function(values, R = 10000) {
+  draws <- replicate(R, mean(sample(values, replace = TRUE)))
+  c(
+    mean = mean(values),
+    lo = unname(quantile(draws, 0.025)),
+    hi = unname(quantile(draws, 0.975))
+  )
+}
+
+summary_stats <- function(data) {
+  data |>
+    group_by(Machine, Size, Type) |>
+    group_modify(~ {
+      interval <- boot_mean(.x$Time)
+      tibble(
+        n = nrow(.x),
+        mean = interval[["mean"]],
+        lo = interval[["lo"]],
+        hi = interval[["hi"]]
+      )
+    }) |>
+    ungroup() |>
+    mutate(
+      ymin = pmax(lo, 1e-9),
+      ymax = hi
+    )
+}
+
+clean_summary <- summary_stats(clean)
+```
+
+```{r speedup-bootstrap}
+boot_ratio <- function(data, R = 10000) {
+  seq_times <- data |> filter(Type == "Sequential") |> pull(Time)
+  par_times <- data |> filter(Type == "Parallel") |> pull(Time)
+
+  observed <- mean(seq_times) / mean(par_times)
+  draws <- replicate(
+    R,
+    mean(sample(seq_times, replace = TRUE)) /
+      mean(sample(par_times, replace = TRUE))
+  )
+
+  tibble(
+    mean = observed,
+    lo = unname(quantile(draws, 0.025)),
+    hi = unname(quantile(draws, 0.975))
+  )
+}
+
+clean_speedup <- clean |>
+  group_by(Machine, Size) |>
+  group_modify(~ boot_ratio(.x)) |>
+  ungroup() |>
+  mutate(Machine = factor(Machine, levels = machine_levels))
+
+reference_speedup <- reference |>
+  group_by(Size) |>
+  group_modify(~ boot_ratio(.x)) |>
+  ungroup() |>
+  mutate(Machine = factor("Reference 2014", levels = machine_levels))
+
+speedup_all <- bind_rows(clean_speedup, reference_speedup) |>
+  mutate(Machine = factor(Machine, levels = machine_levels))
+```
+
+# Results
+
+## Execution time
+
+```{r figure-time, fig.width=9, fig.height=4, fig.cap="Mean execution time against array size, with 95% confidence intervals over ten repetitions. Both axes are logarithmic; the origin is omitted because zero cannot be represented on a log scale. Lines only connect measured means."}
+time_plot <- ggplot(
+  clean_summary,
+  aes(
+    x = Size, y = mean,
+    colour = Type, fill = Type, shape = Type, linetype = Type
+  )
+) +
+  geom_ribbon(aes(ymin = ymin, ymax = ymax), alpha = 0.15, colour = NA) +
+  geom_line(linewidth = 0.65) +
+  geom_point(size = 2.2, stroke = 0.7) +
+  facet_wrap(~ Machine, nrow = 1) +
+  scale_x_log10(
+    breaks = x_breaks,
+    minor_breaks = 2e7,
+    labels = label_number(scale_cut = cut_short_scale())
+  ) +
+  scale_y_log10(
+    labels = trans_format("log10", math_format(10^.x))
+  ) +
+  scale_colour_manual(values = pal_alg) +
+  scale_fill_manual(values = pal_alg) +
+  scale_shape_manual(values = c("Sequential" = 16, "Parallel" = 17, "Built-in" = 15)) +
+  scale_linetype_manual(values = c("Sequential" = "solid", "Parallel" = "dashed", "Built-in" = "dotted")) +
+  labs(
+    title = "Execution time increases with array size",
+    x = "Array size n (elements)",
+    y = "Mean execution time (s)",
+    colour = "Algorithm", fill = "Algorithm",
+    shape = "Algorithm", linetype = "Algorithm"
+  )
+time_plot
+```
+
+The parallel implementation has a clear fixed cost at small sizes: at 100 and
+1,000 elements it is orders of magnitude slower than the sequential code. The
+gap decreases as the array grows. At 1,000,000 elements the parallel version is
+still slower on both clean runs. On the WSL2 machine it becomes faster between
+4,000,000 and 5,000,000 elements, reaching a mean speedup of about 1.04 at
+5,000,000, 1.07 at 10,000,000, and 1.11 at 20,000,000. On the Apple M3
+environment it remains at or below the sequential version at all measured
+sizes: the closest point is about 0.99 at 500,000 elements, and the speedup is
+about 0.97 at 20,000,000.
+
+The confidence ribbons are narrow for the sequential and built-in versions and
+wider for the parallel version, especially at small and medium sizes, where
+thread scheduling and synchronization dominate.
+
+## Speedup and crossover
+
+```{r figure-speedup, fig.width=9, fig.height=3.9, fig.cap="Mean speedup (sequential time divided by parallel time) with 95% bootstrap confidence intervals. Speedup above 1 favours the parallel implementation. WSL2 first reaches 1 between 4M and 5M; Ubuntu does not exceed 1 up to 20M."}
+speedup_top <- max(1.2, max(clean_speedup$hi, na.rm = TRUE) * 1.05)
+
+speedup_plot <- ggplot(
+  clean_speedup,
+  aes(
+    x = Size, y = mean,
+    colour = Machine, fill = Machine, shape = Machine, linetype = Machine
+  )
+) +
+  geom_hline(yintercept = 1, linetype = "dashed", colour = "grey35", linewidth = 0.5) +
+  geom_ribbon(aes(ymin = lo, ymax = hi), alpha = 0.15, colour = NA) +
+  geom_line(linewidth = 0.75) +
+  geom_point(size = 2.2, stroke = 0.7) +
+  annotate(
+    "text", x = 1.3e2, y = speedup_top * 0.96,
+    label = "parallel faster", hjust = 0, size = 3
+  ) +
+  annotate(
+    "text", x = 1.3e2, y = 0.30,
+    label = "sequential faster", hjust = 0, size = 3
+  ) +
+  scale_x_log10(
+    breaks = x_breaks,
+    minor_breaks = 2e7,
+    labels = label_number(scale_cut = cut_short_scale())
+  ) +
+  scale_y_continuous(limits = c(0, speedup_top), breaks = seq(0, 1.2, 0.2)) +
+  scale_colour_manual(values = pal_machine) +
+  scale_fill_manual(values = pal_machine) +
+  scale_shape_manual(values = c("WSL2 / i5-12450H" = 16, "OrbStack / Apple M3" = 17)) +
+  scale_linetype_manual(values = c("WSL2 / i5-12450H" = "solid", "OrbStack / Apple M3" = "dashed")) +
+  labs(
+    title = "Parallel speedup depends on the machine and on array size",
+    x = "Array size n (elements)",
+    y = "Speedup (sequential / parallel)",
+    colour = "Machine", fill = "Machine",
+    shape = "Machine", linetype = "Machine"
+  )
+speedup_plot
+```
+
+The finer sizes now bracket the crossover. On WSL2 the mean speedup is 0.979
+at 4,000,000 (95% CI [0.965, 0.993]) and 1.038 at 5,000,000 (95% CI
+[1.016, 1.066]); the crossover therefore lies between 4,000,000 and
+5,000,000 elements. On the M3 environment the speedup stays between 0.89 and
+0.99 at large sizes. The closest point is 500,000 (0.987), but its interval
+[0.923, 1.053] includes 1, and the speedup at 20,000,000 is 0.967 with interval
+[0.937, 1.003]. There is no sustained crossover on this machine in the measured
+range.
+
+The intervals are wider at small sizes, where the parallel time varies more.
+At 4,000,000 the whole interval is below 1, and at 5,000,000 the whole interval
+is above 1, so the increase is unlikely to come from noise alone. It is still a
+range, not an exact threshold.
+
+## Repeatability
+
+The earlier clean sessions confirm the trend. The two WSL2 sessions give
+speedups of about 1.02 and 1.04 at 5,000,000; the two M3 sessions give about
+0.92 and 0.94 at the same size. An earlier Ubuntu run at 10:04 reached about
+1.01 at 1,000,000, which shows that the result near parity is sensitive to run
+conditions. The main analysis therefore uses one clean run per machine.
+
+## Comparison with the reference dataset
+
+```{r figure-reference, fig.width=9, fig.height=4.2, fig.cap="Speedup comparison with the 2014 reference dataset. The reference curve stops at 1M because that was its largest measured size. Differences reflect hardware, compiler, virtualization, and the fixed thread level; this is not a hardware ranking."}
+reference_plot <- ggplot(
+  speedup_all,
+  aes(
+    x = Size, y = mean,
+    colour = Machine, fill = Machine, shape = Machine, linetype = Machine
+  )
+) +
+  geom_hline(yintercept = 1, linetype = "dashed", colour = "grey35", linewidth = 0.5) +
+  geom_ribbon(aes(ymin = lo, ymax = hi), alpha = 0.12, colour = NA) +
+  geom_line(linewidth = 0.75) +
+  geom_point(size = 2.2, stroke = 0.7) +
+  scale_x_log10(
+    breaks = x_breaks,
+    minor_breaks = 2e7,
+    labels = label_number(scale_cut = cut_short_scale())
+  ) +
+  scale_y_continuous(limits = c(0, NA), breaks = seq(0, 1.6, 0.2)) +
+  scale_colour_manual(values = pal_machine) +
+  scale_fill_manual(values = pal_machine) +
+  scale_shape_manual(values = c("WSL2 / i5-12450H" = 16, "OrbStack / Apple M3" = 17, "Reference 2014" = 15)) +
+  scale_linetype_manual(values = c("WSL2 / i5-12450H" = "solid", "OrbStack / Apple M3" = "dashed", "Reference 2014" = "dotted")) +
+  labs(
+    title = "Speedup patterns differ from the 2014 reference",
+    x = "Array size n (elements)",
+    y = "Speedup (sequential / parallel)",
+    colour = "Machine", fill = "Machine",
+    shape = "Machine", linetype = "Machine"
+  )
+reference_plot
+```
+
+The reference dataset becomes faster than sequential before 1,000,000 elements,
+whereas the two newer environments require larger arrays, and the M3
+environment does not cross the threshold in the measured range. This comparison
+is descriptive: the machines, operating systems, compilers, and virtualization
+layers differ. The reference data cannot be used to rank the two newer
+machines.
+
+## Scaling model and extrapolation
+
+```{r scaling-fit, fig.width=9, fig.height=4.2, fig.cap="Sequential-time fit Time = a n log(n), with natural logarithm and no intercept. Ribbons are 95% confidence bands for the fitted mean. The vertical line marks the largest measured size (20M); the dashed part beyond it is an extrapolation, not a measurement."}
+sequential_data <- clean |> filter(Type == "Sequential")
+
+fit_stats <- sequential_data |>
+  group_by(Machine) |>
+  group_modify(~ {
+    model <- lm(Time ~ 0 + I(Size * log(Size)), data = .x)
+    tibble(
+      coefficient = unname(coef(model)[1]),
+      r_squared = summary(model)$r.squared,
+      n_points = nrow(.x)
+    )
+  }) |>
+  ungroup()
+
+prediction_data <- sequential_data |>
+  group_by(Machine) |>
+  group_modify(~ {
+    model <- lm(Time ~ 0 + I(Size * log(Size)), data = .x)
+    new_data <- tibble(Size = 10^seq(log10(100), log10(5e7), length.out = 200))
+    interval <- predict(model, newdata = new_data, interval = "confidence", level = 0.95)
+    tibble(
+      Size = new_data$Size,
+      fit = interval[, "fit"],
+      lower = pmax(interval[, "lwr"], 1e-9),
+      upper = interval[, "upr"],
+      Region = ifelse(
+        new_data$Size <= 2e7,
+        "Measured range",
+        "Extrapolation"
+      )
+    )
+  }) |>
+  ungroup() |>
+  mutate(Region = factor(Region, levels = c("Measured range", "Extrapolation")))
+
+scaling_plot <- ggplot(
+  prediction_data,
+  aes(x = Size, y = fit, colour = Machine, fill = Machine)
+) +
+  geom_ribbon(aes(ymin = lower, ymax = upper), alpha = 0.12, colour = NA) +
+  geom_line(aes(linetype = Region), linewidth = 0.75) +
+  geom_point(
+    data = sequential_data,
+    aes(x = Size, y = Time),
+    inherit.aes = TRUE,
+    size = 2.2,
+    stroke = 0.7
+  ) +
+  geom_vline(xintercept = 2e7, linetype = "dotdash", colour = "grey50", linewidth = 0.45) +
+  facet_wrap(~ Machine, nrow = 1) +
+  scale_x_log10(
+    breaks = x_breaks_scaling,
+    minor_breaks = 2e7,
+    labels = label_number(scale_cut = cut_short_scale())
+  ) +
+  scale_y_log10(
+    labels = trans_format("log10", math_format(10^.x))
+  ) +
+  scale_colour_manual(values = pal_machine) +
+  scale_fill_manual(values = pal_machine) +
+  scale_linetype_manual(values = c("Measured range" = "solid", "Extrapolation" = "dashed")) +
+  guides(colour = "none", fill = "none") +
+  labs(
+    title = "Sequential quicksort follows n log(n) over the measured range",
+    x = "Array size n (elements)",
+    y = "Sequential time (s)",
+    linetype = "Region"
+  )
+scaling_plot
+```
+
+```{r fit-table}
+fit_table <- fit_stats |>
+  mutate(
+    coefficient = formatC(coefficient, format = "e", digits = 3),
+    r_squared = formatC(r_squared, format = "f", digits = 6)
+  ) |>
+  rename(
+    `a` = coefficient,
+    `R2` = r_squared,
+    `Measured points` = n_points
+  )
+
+knitr::kable(
+  fit_table,
+  caption = "Sequential n log(n) fit: fitted constant a, fit quality R2, and number of measured points."
+)
+```
+
+The model follows the sequential measurements closely on both machines
+(R2 above 0.999). The constant `a` is only the slope of the fitted line. The
+dashed part beyond 20,000,000 is extrapolation, not measurement.
+
+# Conclusion
+
+The parallel implementation is not universally faster. On both clean runs it
+has a large fixed overhead at small sizes, and it only approaches or exceeds
+the sequential version for arrays of several million elements. On WSL2 the
+crossover lies between 4,000,000 and 5,000,000 elements; on the Apple M3
+environment no crossover is observed up to 20,000,000. The practical conclusion
+is that the benefit depends on the machine, the array size, and the thread
+management strategy, not on the algorithm alone.
+
+The next experimental step is to repeat the clean sessions and, if needed, add
+even finer points between 4,000,000 and 5,000,000. Testing other thread levels
+or compiler optimisation levels would also show whether the crossover can be
+moved rather than merely measured.
+
+
+
