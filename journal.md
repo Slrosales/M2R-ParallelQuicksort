@@ -141,6 +141,18 @@ session-to-session stability.
 
 ---
 
+## 2026-12-09 — Report adjustments
+**What was done**
+- Justify the statistical choices.
+- Updated the two hardcoded bootstrap CI bounds after using a single seed
+  (WSL2 5M upper bound `1.066`; M3 500K upper bound `1.053`).
+
+**Individual results**
+- PINZON and GOMEZ: reviewed the professor's feedback and revised the statistical method and
+  code simplifications in `analysis.Rmd`. Reviewed the report wording, figures, and checklist coverage, and checked
+  the final rendering/layout.
+
+
 <!-- TEMPLATE: copy this block for each new session
 
 ## YYYY-MM-DD — <short title>

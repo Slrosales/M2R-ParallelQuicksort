@@ -2,7 +2,7 @@
 # Parallel Quicksort benchmark.
 # Improvements over the reference script:
 #   - more sizes and more repetitions (configurable)
-#   - randomized order of runs (avoids systematic bias: thermal state, cache)
+#   - randomized order of size/repetition runs (algorithm order stays fixed)
 #   - records machine info at the top of the output file
 #
 # Usage: ./scripts/run_benchmarking.sh [sizes...]
