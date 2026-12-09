@@ -44,4 +44,3 @@ src/parallelQuicksort
 
 # docs
 requirements.md
-Experiment/*.Rmd
